@@ -11,22 +11,20 @@
 import SwiftUI
 import SwiftData
 
-struct PagedCardGridView: View {
+struct PagedCardGridView<Header: View>: View {
     /// Cards to show, or `nil` for the whole catalog.
     let predicate: Predicate<StereoCard>?
     /// Must be a total order (end with a unique key such as `uuid`) so offset
     /// paging never skips or repeats a card.
-    var sortBy: [SortDescriptor<StereoCard>] = PagedCardGridView.defaultSort
+    let sortBy: [SortDescriptor<StereoCard>]
     /// Change this whenever `predicate` changes (predicates aren't Equatable)
     /// so the grid resets and reloads from the first page.
-    var queryKey: String = ""
-    var emptyTitle: String = "No Cards"
-    var emptySystemImage: String = "photo.on.rectangle.angled"
-    var emptyDescription: String = "No cards to display."
-
-    nonisolated static let defaultSort: [SortDescriptor<StereoCard>] = [
-        SortDescriptor(\.title), SortDescriptor(\.uuid)
-    ]
+    let queryKey: String
+    let emptyTitle: String
+    let emptySystemImage: String
+    let emptyDescription: String
+    /// Content shown above the grid, inside its scroll view.
+    let header: Header
 
     @Environment(\.catalogQueryService) private var queryService
 
@@ -36,6 +34,24 @@ struct PagedCardGridView: View {
     /// after a navigation pop.
     @State private var loadedKey: String?
 
+    init(
+        predicate: Predicate<StereoCard>?,
+        sortBy: [SortDescriptor<StereoCard>] = CardRow.defaultSort,
+        queryKey: String = "",
+        emptyTitle: String = "No Cards",
+        emptySystemImage: String = "photo.on.rectangle.angled",
+        emptyDescription: String = "No cards to display.",
+        @ViewBuilder header: () -> Header
+    ) {
+        self.predicate = predicate
+        self.sortBy = sortBy
+        self.queryKey = queryKey
+        self.emptyTitle = emptyTitle
+        self.emptySystemImage = emptySystemImage
+        self.emptyDescription = emptyDescription
+        self.header = header()
+    }
+
     var body: some View {
         Group {
             if let loader, loader.hasLoadedFirstPage {
@@ -44,7 +60,8 @@ struct PagedCardGridView: View {
                     emptyTitle: emptyTitle,
                     emptySystemImage: emptySystemImage,
                     emptyDescription: emptyDescription,
-                    onReachEnd: loader.reachedEnd ? nil : { loader.loadNextPage() }
+                    onReachEnd: loader.reachedEnd ? nil : { loader.loadNextPage() },
+                    header: { header }
                 )
             } else {
                 ProgressView()
@@ -70,6 +87,27 @@ struct PagedCardGridView: View {
                 matching: predicate, sortBy: sortBy, offset: offset, limit: limit
             )
         }
+    }
+}
+
+extension PagedCardGridView where Header == EmptyView {
+    init(
+        predicate: Predicate<StereoCard>?,
+        sortBy: [SortDescriptor<StereoCard>] = CardRow.defaultSort,
+        queryKey: String = "",
+        emptyTitle: String = "No Cards",
+        emptySystemImage: String = "photo.on.rectangle.angled",
+        emptyDescription: String = "No cards to display."
+    ) {
+        self.init(
+            predicate: predicate,
+            sortBy: sortBy,
+            queryKey: queryKey,
+            emptyTitle: emptyTitle,
+            emptySystemImage: emptySystemImage,
+            emptyDescription: emptyDescription,
+            header: { EmptyView() }
+        )
     }
 }
 

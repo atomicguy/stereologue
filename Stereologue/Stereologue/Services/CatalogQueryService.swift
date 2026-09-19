@@ -109,6 +109,74 @@ actor CatalogQueryService {
         return fetch(descriptor, "preview images").compactMap { $0.frontImageURL(quality: quality) }
     }
 
+    // MARK: - Daily picks
+
+    /// Draws a hand of cards and a few sets to open for the Library's rotating
+    /// header. Every draw comes from `seed`, so one day yields the same picks
+    /// on every launch without storing anything.
+    ///
+    /// Each card comes from a different collection (a random collection, then
+    /// a random offset inside it) so the hand spreads across the catalog
+    /// instead of landing on five publishers' views of the same falls. Sets
+    /// are drawn from the collections after those, skipping any smaller than
+    /// `minimumSetSize`.
+    func dailyPicks(
+        seed: UInt64,
+        handSize: Int = 8,
+        setCount: Int = 3,
+        minimumSetSize: Int = 10
+    ) -> DailyPicks {
+        var names = FetchDescriptor<Collection>(sortBy: [SortDescriptor(\.name)])
+        names.propertiesToFetch = [\.name]
+        let collections = fetch(names, "collection names").map(\.name)
+        guard !collections.isEmpty else { return DailyPicks() }
+
+        var rng = SplitMix64(seed: seed)
+        let order = collections.shuffled(using: &rng)
+        var picks = DailyPicks()
+        var cursor = order.startIndex
+
+        while picks.cards.count < handSize, cursor < order.endIndex {
+            let name = order[cursor]
+            cursor += 1
+            let predicate = #Predicate<StereoCard> {
+                $0.collection?.name == name && $0.frontImageID != nil
+            }
+            let count = cardCount(matching: predicate)
+            guard count > 0 else { continue }
+            var descriptor = FetchDescriptor<StereoCard>(
+                predicate: predicate, sortBy: CardRow.defaultSort
+            )
+            descriptor.fetchOffset = Int(rng.next() % UInt64(count))
+            descriptor.fetchLimit = 1
+            if let card = fetch(descriptor, "daily pick in \(name)").first {
+                picks.cards.append(CardRow(card))
+            }
+        }
+
+        while picks.sets.count < setCount, cursor < order.endIndex {
+            let name = order[cursor]
+            cursor += 1
+            let predicate = #Predicate<StereoCard> { $0.collection?.name == name }
+            let count = cardCount(matching: predicate)
+            guard count >= minimumSetSize else { continue }
+            let previews = previewImageURLs(matching: predicate)
+            guard !previews.isEmpty else { continue }
+            picks.sets.append(SetPick(name: name, cardCount: count, previewImageURLs: previews))
+        }
+
+        return picks
+    }
+
+    private func cardCount(matching predicate: Predicate<StereoCard>) -> Int {
+        do {
+            return try modelContext.fetchCount(FetchDescriptor<StereoCard>(predicate: predicate))
+        } catch {
+            Self.logger.error("Catalog count failed: \(error)")
+            return 0
+        }
+    }
+
     /// Populates the denormalized `cardCount` on every browse entity. Intended
     /// to run once per install (guarded by the caller); faults each entity's
     /// relationship a single time, so it is deliberately off the main actor.

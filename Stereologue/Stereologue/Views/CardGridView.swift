@@ -8,7 +8,7 @@
 import SwiftUI
 import Nuke
 
-struct CardGridView: View {
+struct CardGridView<Header: View>: View {
     let rows: [CardRow]
     let emptyTitle: String
     let emptySystemImage: String
@@ -19,6 +19,9 @@ struct CardGridView: View {
     /// A destructive action offered in each cell's context menu (for example
     /// "Remove from Album"). `nil` for grids whose membership isn't editable.
     let removeAction: CardGridRemoveAction?
+    /// Content shown above the grid, inside the same scroll view (the
+    /// Library's daily picks). `EmptyView` for a plain grid.
+    let header: Header
 
     @Environment(CardListContext.self) private var cardListContext
     // Prefetch into the memory cache (the default) so cells appear instantly:
@@ -38,7 +41,8 @@ struct CardGridView: View {
         emptySystemImage: String = "photo.on.rectangle.angled",
         emptyDescription: String = "No cards to display.",
         onReachEnd: (() -> Void)? = nil,
-        removeAction: CardGridRemoveAction? = nil
+        removeAction: CardGridRemoveAction? = nil,
+        @ViewBuilder header: () -> Header
     ) {
         self.rows = rows
         self.emptyTitle = emptyTitle
@@ -46,6 +50,7 @@ struct CardGridView: View {
         self.emptyDescription = emptyDescription
         self.onReachEnd = onReachEnd
         self.removeAction = removeAction
+        self.header = header()
     }
 
     var body: some View {
@@ -58,27 +63,30 @@ struct CardGridView: View {
                 )
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        // The index is passed in with the row so a cell's
-                        // appearance never has to search the array for itself.
-                        ForEach(Array(rows.enumerated()), id: \.element.uuid) { index, row in
-                            NavigationLink(value: row) {
-                                CardGridItemView(row: row)
-                                    .onAppear { onCardAppear(at: index) }
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                if let removeAction {
-                                    Button(role: .destructive) {
-                                        removeAction.perform(row)
-                                    } label: {
-                                        Label(removeAction.title, systemImage: removeAction.systemImage)
+                    VStack(alignment: .leading, spacing: 24) {
+                        header
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            // The index is passed in with the row so a cell's
+                            // appearance never has to search the array for itself.
+                            ForEach(Array(rows.enumerated()), id: \.element.uuid) { index, row in
+                                NavigationLink(value: row) {
+                                    CardGridItemView(row: row)
+                                        .onAppear { onCardAppear(at: index) }
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    if let removeAction {
+                                        Button(role: .destructive) {
+                                            removeAction.perform(row)
+                                        } label: {
+                                            Label(removeAction.title, systemImage: removeAction.systemImage)
+                                        }
                                     }
                                 }
                             }
                         }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
                 }
             }
         }
@@ -102,6 +110,27 @@ struct CardGridView: View {
         if let onReachEnd, index >= rows.count - 10 {
             onReachEnd()
         }
+    }
+}
+
+extension CardGridView where Header == EmptyView {
+    init(
+        rows: [CardRow],
+        emptyTitle: String = "No Cards",
+        emptySystemImage: String = "photo.on.rectangle.angled",
+        emptyDescription: String = "No cards to display.",
+        onReachEnd: (() -> Void)? = nil,
+        removeAction: CardGridRemoveAction? = nil
+    ) {
+        self.init(
+            rows: rows,
+            emptyTitle: emptyTitle,
+            emptySystemImage: emptySystemImage,
+            emptyDescription: emptyDescription,
+            onReachEnd: onReachEnd,
+            removeAction: removeAction,
+            header: { EmptyView() }
+        )
     }
 }
 

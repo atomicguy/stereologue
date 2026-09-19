@@ -9,7 +9,18 @@ import SwiftUI
 import SwiftData
 
 struct CollectionCardsView: View {
-    let collection: Collection
+    /// Collections are unique by name, and the card predicate matches on it,
+    /// so the name is all this view needs. That lets the Library's daily
+    /// picks open a collection without resolving the `@Model` first.
+    let collectionName: String
+
+    init(collectionName: String) {
+        self.collectionName = collectionName
+    }
+
+    init(collection: Collection) {
+        self.collectionName = collection.name
+    }
 
     var body: some View {
         PagedCardGridView(
@@ -18,11 +29,11 @@ struct CollectionCardsView: View {
             emptySystemImage: "building.columns",
             emptyDescription: "No cards in this collection."
         )
-        .navigationTitle(collection.name)
+        .navigationTitle(collectionName)
     }
 
     private var predicate: Predicate<StereoCard> {
-        let name = collection.name
+        let name = collectionName
         return #Predicate<StereoCard> { $0.collection?.name == name }
     }
 }

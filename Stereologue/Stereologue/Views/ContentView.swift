@@ -148,6 +148,9 @@ extension View {
             .navigationDestination(for: Collection.self) { collection in
                 CollectionCardsView(collection: collection)
             }
+            .navigationDestination(for: SetPick.self) { set in
+                CollectionCardsView(collectionName: set.name)
+            }
     }
 }
 

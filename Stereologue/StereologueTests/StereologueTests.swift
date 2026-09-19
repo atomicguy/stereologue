@@ -103,7 +103,7 @@ struct StereologueTests {
     @Test func catalogPagesRowsInStableOrderOffMainActor() async throws {
         let container = try Self.makeBundledCatalogContainer()
         let service = CatalogQueryService(modelContainer: container)
-        let sort = PagedCardGridView.defaultSort
+        let sort = CardRow.defaultSort
 
         let clock = ContinuousClock()
         let start = clock.now
@@ -130,7 +130,7 @@ struct StereologueTests {
         let container = try Self.makeBundledCatalogContainer()
         let service = CatalogQueryService(modelContainer: container)
 
-        let page = await service.cardRows(matching: nil, sortBy: PagedCardGridView.defaultSort, offset: 0, limit: 6)
+        let page = await service.cardRows(matching: nil, sortBy: CardRow.defaultSort, offset: 0, limit: 6)
         let requested = Array(page.map(\.uuid).reversed())
         let rows = await service.cardRows(uuids: requested + ["not-a-card"])
 
@@ -143,10 +143,62 @@ struct StereologueTests {
         let text = "bridge"
         let predicate = #Predicate<StereoCard> { $0.title.localizedStandardContains(text) }
 
-        let rows = await service.cardRows(matching: predicate, sortBy: PagedCardGridView.defaultSort, offset: 0, limit: 40)
+        let rows = await service.cardRows(matching: predicate, sortBy: CardRow.defaultSort, offset: 0, limit: 40)
 
         #expect(rows.count == 40)
         #expect(rows.allSatisfy { $0.title.localizedStandardContains(text) })
+    }
+
+    // MARK: - Daily picks
+
+    @Test func splitMix64IsDeterministicPerSeed() {
+        var a = SplitMix64(seed: 42)
+        var b = SplitMix64(seed: 42)
+        var c = SplitMix64(seed: 43)
+        let fromA = (0..<8).map { _ in a.next() }
+        let fromB = (0..<8).map { _ in b.next() }
+        let fromC = (0..<8).map { _ in c.next() }
+        #expect(fromA == fromB)
+        #expect(fromA != fromC)
+        #expect(Set(fromA).count == 8)
+    }
+
+    @Test func dailySeedChangesAtLocalMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let lateEvening = try #require(calendar.date(from: DateComponents(year: 2026, month: 9, day: 16, hour: 23, minute: 59)))
+        let justAfter = lateEvening.addingTimeInterval(120)
+        #expect(DailySeed.day(for: lateEvening, calendar: calendar) + 1 == DailySeed.day(for: justAfter, calendar: calendar))
+        #expect(DailySeed.seed(day: 10) != DailySeed.seed(day: 11))
+        #expect(DailySeed.seed(day: 10) != DailySeed.seed(day: 10, shuffle: 1))
+    }
+
+    @Test func setPickLabelLiftsThePlaceOutOfTheSeriesName() {
+        #expect(SetPick.splitTitle("Stereoscopic views of Niagara Falls.") == ("Stereoscopic views of", "Niagara Falls"))
+        #expect(SetPick.splitTitle("Stereoscopic views of the Yosemite Valley, California") == ("Stereoscopic views of the", "Yosemite Valley, California"))
+        #expect(SetPick.splitTitle("Stereoscopic Views of Southern California") == ("Stereoscopic Views of", "Southern California"))
+        #expect(SetPick.splitTitle("War views") == ("", "War views"))
+    }
+
+    /// The same seed must draw the same hand on every launch, the hand must
+    /// spread across collections, and every set offered must be big enough to
+    /// be worth opening.
+    @Test func dailyPicksAreReproducibleAndSpreadAcrossCollections() async throws {
+        let container = try Self.makeBundledCatalogContainer()
+        let service = CatalogQueryService(modelContainer: container)
+
+        let first = await service.dailyPicks(seed: 20_701)
+        let again = await service.dailyPicks(seed: 20_701)
+        let other = await service.dailyPicks(seed: 20_702)
+
+        #expect(first == again)
+        #expect(first.cards.map(\.uuid) != other.cards.map(\.uuid))
+        #expect(first.cards.count == 8)
+        #expect(Set(first.cards.map(\.uuid)).count == 8)
+        #expect(first.cards.allSatisfy { $0.frontImageID != nil })
+        #expect(first.sets.count == 3)
+        #expect(Set(first.sets.map(\.name)).count == 3)
+        #expect(first.sets.allSatisfy { $0.cardCount >= 10 && !$0.previewImageURLs.isEmpty })
     }
 
     // MARK: - Restoration evaluation set
@@ -379,7 +431,7 @@ struct StereologueTests {
     @Test @MainActor func mainContextCardsMatchingPreservesOrder() async throws {
         let container = try Self.makeBundledCatalogContainer()
         let service = CatalogQueryService(modelContainer: container)
-        let page = await service.cardRows(matching: nil, sortBy: PagedCardGridView.defaultSort, offset: 0, limit: 5)
+        let page = await service.cardRows(matching: nil, sortBy: CardRow.defaultSort, offset: 0, limit: 5)
         let requested = Array(page.map(\.uuid).reversed())
 
         let cards = container.mainContext.cards(matching: requested + ["missing"])

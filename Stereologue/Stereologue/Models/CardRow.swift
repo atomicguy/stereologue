@@ -47,3 +47,11 @@ nonisolated struct CardRow: Hashable, Identifiable, Sendable {
         self.hasStereoDetections = hasStereoDetections
     }
 }
+
+extension CardRow {
+    /// The order every card grid pages in: title, then `uuid` so the order is
+    /// total and offset paging never skips or repeats a card.
+    nonisolated static let defaultSort: [SortDescriptor<StereoCard>] = [
+        SortDescriptor(\.title), SortDescriptor(\.uuid)
+    ]
+}

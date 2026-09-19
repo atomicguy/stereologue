@@ -2,7 +2,7 @@
 //  LibraryView.swift
 //  Stereologue
 //
-//  Grid of all stereoview cards in the catalog.
+//  Grid of all stereoview cards in the catalog, opening on the day's picks.
 //
 
 import SwiftUI
@@ -12,6 +12,9 @@ import Nuke
 struct LibraryView: View {
     @State private var searchText = ""
     @State private var debouncedSearchText = ""
+    /// Lives here rather than in the header so the picks survive a search
+    /// hiding the header and don't reload when it comes back.
+    @State private var picksLoader = DailyPicksLoader()
     #if DEBUG
     @State private var showRestorationEval = false
     #if os(macOS)
@@ -20,7 +23,7 @@ struct LibraryView: View {
     #endif
 
     var body: some View {
-        LibraryGrid(searchText: debouncedSearchText)
+        LibraryGrid(searchText: debouncedSearchText, picksLoader: picksLoader)
             .navigationTitle("Stereologue")
             .searchable(text: $searchText, prompt: "Cards, subjects, creators…")
             .toolbar {
@@ -73,8 +76,12 @@ struct LibraryView: View {
 /// Paged grid over the whole catalog (or the title search), fetched in pages
 /// off the main actor so the 41K-card Library never materializes models on
 /// the main thread. `queryKey` resets the pages whenever the search changes.
+///
+/// With no search active, the day's picks head the grid; a search replaces
+/// them with just the results.
 private struct LibraryGrid: View {
     let searchText: String
+    let picksLoader: DailyPicksLoader
 
     var body: some View {
         PagedCardGridView(
@@ -85,7 +92,11 @@ private struct LibraryGrid: View {
             emptyDescription: searchText.isEmpty
                 ? "The catalog could not be loaded."
                 : "No cards match \"\(searchText)\"."
-        )
+        ) {
+            if searchText.isEmpty {
+                DailyPicksView(loader: picksLoader)
+            }
+        }
     }
 
     private var predicate: Predicate<StereoCard>? {
