@@ -174,10 +174,10 @@ struct StereologueTests {
     }
 
     @Test func setPickLabelLiftsThePlaceOutOfTheSeriesName() {
-        #expect(SetPick.splitTitle("Stereoscopic views of Niagara Falls.") == ("Stereoscopic views of", "Niagara Falls"))
-        #expect(SetPick.splitTitle("Stereoscopic views of the Yosemite Valley, California") == ("Stereoscopic views of the", "Yosemite Valley, California"))
-        #expect(SetPick.splitTitle("Stereoscopic Views of Southern California") == ("Stereoscopic Views of", "Southern California"))
-        #expect(SetPick.splitTitle("War views") == ("", "War views"))
+        #expect(SeriesTitle.split("Stereoscopic views of Niagara Falls.") == ("Stereoscopic views of", "Niagara Falls"))
+        #expect(SeriesTitle.split("Stereoscopic views of the Yosemite Valley, California") == ("Stereoscopic views of the", "Yosemite Valley, California"))
+        #expect(SeriesTitle.split("Stereoscopic Views of Southern California") == ("Stereoscopic Views of", "Southern California"))
+        #expect(SeriesTitle.split("War views") == ("", "War views"))
     }
 
     /// The same seed must draw the same hand on every launch, the hand must
@@ -199,6 +199,65 @@ struct StereologueTests {
         #expect(first.sets.count == 3)
         #expect(Set(first.sets.map(\.name)).count == 3)
         #expect(first.sets.allSatisfy { $0.cardCount >= 10 && !$0.previewImageURLs.isEmpty })
+    }
+
+    // MARK: - Browse tiers
+
+    @Test func browseTiersSplitAtTheDocumentedBoundaries() {
+        #expect(BrowseTier(cardCount: 1171) == .large)
+        #expect(BrowseTier(cardCount: 200) == .large)
+        #expect(BrowseTier(cardCount: 199) == .medium)
+        #expect(BrowseTier(cardCount: 100) == .medium)
+        #expect(BrowseTier(cardCount: 99) == .small)
+        #expect(BrowseTier(cardCount: 10) == .small)
+        #expect(BrowseTier(cardCount: 9) == .minimal)
+        #expect(BrowseTier(cardCount: 0) == .minimal)
+        // The smallest tier shares the small tier's grid and tile size.
+        #expect(BrowseTier.minimal.section == .small)
+        #expect(BrowseTier.allCases.allSatisfy { $0.previewCount >= 2 || $0 == .minimal })
+    }
+
+    /// The tiers only carry meaning if the big tile stays rare. Measured
+    /// against the bundled catalog, not asserted in the abstract.
+    @Test func browseTiersKeepLargeTilesRareInTheRealCatalog() async throws {
+        let container = try Self.makeBundledCatalogContainer()
+        let context = ModelContext(container)
+        let counts = try context.fetch(FetchDescriptor<Collection>()).map(\.cards.count)
+        #expect(counts.count > 700)
+
+        let tiers = counts.map { BrowseTier(cardCount: $0) }
+        let large = Double(tiers.count { $0 == .large }) / Double(tiers.count)
+        let wide = Double(tiers.count { $0 == .large || $0 == .medium }) / Double(tiers.count)
+        #expect(large < 0.06, "large tiles are \(large * 100)% of collections")
+        #expect(wide < 0.20, "large and medium are \(wide * 100)% of collections")
+        #expect(tiers.contains(.large))
+        #expect(tiers.contains(.minimal))
+    }
+
+    /// Sorting on the raw name files 668 of 801 collections under S. The
+    /// identifying part is what the grids sort and label on.
+    @Test func seriesTitlesSortOnThePlaceNotThePrefix() {
+        let names = [
+            "Stereoscopic views of Niagara Falls.",
+            "Stereoscopic views of the Adirondacks",
+            "War views",
+            "Stereoscopic Views of Zanzibar",
+        ]
+        let sorted = names.sorted {
+            SeriesTitle.identifying($0).localizedStandardCompare(SeriesTitle.identifying($1)) == .orderedAscending
+        }
+        #expect(sorted.map(SeriesTitle.identifying) == ["Adirondacks", "Niagara Falls", "War views", "Zanzibar"])
+    }
+
+    /// Stripping the prefix can leave a lowercase word, which reads as a
+    /// defect on a tile. Only the first character is raised — capitalizing
+    /// the whole string would rewrite the place names.
+    @Test func seriesTitlesRaiseOnlyTheFirstCharacterForDisplay() {
+        #expect(SeriesTitle.display("Stereoscopic views of arches, bridges and tunnels in Central Park, New York City.")
+            == "Arches, bridges and tunnels in Central Park, New York City")
+        #expect(SeriesTitle.display("Stereoscopic views of the Yosemite valley, California")
+            == "Yosemite valley, California")
+        #expect(SeriesTitle.display("War views") == "War views")
     }
 
     // MARK: - Restoration evaluation set

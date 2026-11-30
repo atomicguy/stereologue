@@ -222,7 +222,10 @@ private struct DailyPickCard: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } placeholder: { phase in
-                Color.placeholderFill
+                // Opaque, not `Color.placeholderFill`: that fill is
+                // translucent, so over the card's cream stock it became a
+                // bright panel — the loudest thing on screen in dark mode.
+                CardMaterials.unlitStock
                     .overlay {
                         if case .failed(let reload) = phase {
                             ImageReloadButton(showsLabel: false, action: reload)
@@ -235,13 +238,13 @@ private struct DailyPickCard: View {
             Text(row.title)
                 .font(.system(size: 9, design: .serif))
                 .lineLimit(1)
-                .foregroundStyle(MountPalette.ink)
+                .foregroundStyle(CardMaterials.ink)
                 .padding(.horizontal, 4)
         }
         .padding(5)
         .padding(.bottom, 2)
         .frame(width: Self.width)
-        .background(MountPalette.stock, in: RoundedRectangle(cornerRadius: 5))
+        .background(CardMaterials.stock, in: RoundedRectangle(cornerRadius: 5))
         .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
         .rotationEffect(.degrees(lifted ? 0 : tilt))
         .scaleEffect(lifted ? 1.06 : 1)
@@ -291,7 +294,7 @@ private struct SetBoxView: View {
         .padding(18)
         .background {
             RoundedRectangle(cornerRadius: 6)
-                .fill(MountPalette.tray)
+                .fill(CardMaterials.tray)
                 .overlay {
                     // Looking down into the box: the far wall shades the top.
                     LinearGradient(
@@ -313,12 +316,12 @@ private struct SetBoxView: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
         } placeholder: { _ in
-            Color.placeholderFill
+            CardMaterials.unlitStock
         }
         .aspectRatio(1.6, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 2))
         .padding(3)
-        .background(MountPalette.stock, in: RoundedRectangle(cornerRadius: 3))
+        .background(CardMaterials.stock, in: RoundedRectangle(cornerRadius: 3))
         .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
     }
 
@@ -354,14 +357,6 @@ private struct SetBoxView: View {
                 .monospacedDigit()
         }
     }
-}
-
-/// The physical materials: card stock, its printed caption, and the inside
-/// of the box. Deliberately the same in both color schemes.
-private enum MountPalette {
-    static let stock = Color(red: 0.94, green: 0.91, blue: 0.86)
-    static let ink = Color(red: 0.29, green: 0.26, blue: 0.22)
-    static let tray = Color(red: 0.25, green: 0.29, blue: 0.27)
 }
 
 #if DEBUG

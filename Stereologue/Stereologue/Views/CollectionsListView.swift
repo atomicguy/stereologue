@@ -2,7 +2,7 @@
 //  CollectionsListView.swift
 //  Stereologue
 //
-//  Browse collections in a grid with mosaic thumbnails.
+//  Browse collections as boxes of cards filed upright, grouped by size.
 //
 
 import SwiftUI
@@ -12,7 +12,7 @@ struct CollectionsListView: View {
     @Query(sort: \Collection.name) private var collections: [Collection]
 
     var body: some View {
-        BrowseMosaicGrid(
+        BrowseFiledBoxGrid(
             entities: collections,
             id: \.name,
             title: { $0.name },

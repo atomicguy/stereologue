@@ -29,19 +29,6 @@ nonisolated struct SetPick: Hashable, Identifiable, Sendable {
     /// named "Stereoscopic views of <place>", so that prefix becomes a small
     /// eyebrow and the place gets the display type.
     var label: (prefix: String, title: String) {
-        Self.splitTitle(name)
-    }
-
-    static func splitTitle(_ name: String) -> (prefix: String, title: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
-        for prefix in ["Stereoscopic views of the ", "Stereoscopic views of "] {
-            if let range = title.range(of: prefix, options: [.caseInsensitive, .anchored]) {
-                let rest = String(title[range.upperBound...])
-                guard !rest.isEmpty else { break }
-                return (String(title[..<range.upperBound]).trimmingCharacters(in: .whitespaces), rest)
-            }
-        }
-        return ("", title)
+        SeriesTitle.split(name)
     }
 }
