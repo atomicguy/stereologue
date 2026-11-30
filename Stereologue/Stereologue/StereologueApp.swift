@@ -62,16 +62,21 @@ struct StereologueApp: App {
         initializationError = initError
     }
 
-    /// Populates each browse entity's denormalized `cardCount` once per install,
-    /// off the main actor. Skipped when running on a fallback (in-memory) store,
+    /// Populates each browse entity's denormalized `cardCount`, off the main
+    /// actor, once per installed catalog. The bundled store ships without
+    /// counts, and a new catalog version replaces the installed store with it,
+    /// so what is recorded is the catalog version the counts were computed for,
+    /// not a flag — a plain flag left every count at zero after the catalog
+    /// was replaced. Skipped when running on a fallback (in-memory) store,
     /// which has no catalog data to count.
     private func backfillCardCountsIfNeeded() async {
         guard initializationError?.isUsingFallback != true else { return }
-        let key = "CardCountBackfilled_v1"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let key = "CardCountsBackfilledForCatalogVersion"
+        let installed = UserDefaults.standard.integer(forKey: "CatalogStoreVersion")
+        guard UserDefaults.standard.integer(forKey: key) < installed else { return }
         do {
             try await catalogQueryService.backfillCardCounts()
-            UserDefaults.standard.set(true, forKey: key)
+            UserDefaults.standard.set(installed, forKey: key)
             Self.logger.info("Card count backfill complete")
         } catch {
             Self.logger.error("Card count backfill failed: \(error.localizedDescription)")

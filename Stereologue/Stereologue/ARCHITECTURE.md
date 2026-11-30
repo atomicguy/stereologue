@@ -240,8 +240,10 @@ Key points:
   this actor's context can read them. Instances stay local to the actor's
   context — they are never shared across actor boundaries.
 - **Count backfill.** `backfillCardCounts()` populates each browse entity's
-  denormalized `cardCount` once per install (guarded by a `UserDefaults` flag,
-  triggered from `StereologueApp`). It faults each relationship a single time,
+  denormalized `cardCount` once per installed catalog (guarded by the catalog
+  version the counts were last computed for, so replacing the installed store
+  with the bundled one re-runs it; triggered from `StereologueApp`). It faults
+  each relationship a single time,
   off the main actor. Future stores are rebuilt with counts already baked in by
   `CatalogStoreMigrator`, so the badge needs **no** per-tile count query.
 

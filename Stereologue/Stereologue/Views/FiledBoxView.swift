@@ -121,6 +121,12 @@ struct FiledBoxView: View {
         let cardWidth = size.width * cardWidthFraction
         // Stereoview cards are about 7×3.5 inches, so ~1.6:1 for the front.
         let cardHeight = cardWidth / 1.6
+        // The scans show the card, with its own rounded corners, on a dark
+        // backdrop. A clip tighter than the card's corner leaves that backdrop
+        // showing as black wedges, so the clip is rounder than the card:
+        // about 14% of its height cuts the backdrop away without reaching
+        // into the card itself.
+        let cornerRadius = cardHeight * 0.14
         let leading = (size.width - cardWidth) / 2
         let room = size.height * (1 - topFraction - labelFraction) - cardHeight
         let urls = shownURLs
@@ -137,7 +143,7 @@ struct FiledBoxView: View {
             ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
                 filedCard(url)
                     .frame(width: cardWidth, height: cardHeight, alignment: .top)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .shadow(color: .black.opacity(0.45), radius: 3, y: -2)
                     .offset(x: leading, y: top + step * CGFloat(index))
             }

@@ -102,7 +102,7 @@ struct DailyPicksView: View {
             }
             if !picks.sets.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    SectionHeader(title: "\(Self.spelled(picks.sets.count)) sets to open") {
+                    SectionHeader(title: "\(Self.spelled(picks.sets.count)) random sets to check out") {
                         Text("Also daily")
                             .foregroundStyle(.secondary)
                     }
