@@ -42,24 +42,18 @@ nonisolated enum BrowseTier: CaseIterable, Sendable {
         }
     }
 
-    /// The IIIF rendition the tile's cards are sourced at. The front card of
-    /// a large tile is drawn several hundred points wide, where the 150px
-    /// mosaic rendition the browse lists used would be visibly soft.
-    var previewQuality: String {
+    /// The rendition the tile's cards are sourced at. The front card of a
+    /// large tile is drawn several hundred points wide, where the 300px
+    /// rendition would be visibly soft.
+    var thumbnailSize: CardThumbnail.Size {
         switch self {
-        case .large, .medium: "w"   // 760px
-        case .small, .minimal: "r"  // 300px
+        case .large, .medium: .large
+        case .small, .minimal: .standard
         }
     }
 
-    /// The decoded width, in pixels, that the tile's images are resized to.
-    /// Matches `previewQuality` so the decode is not wasted.
-    var previewPixelWidth: CGFloat {
-        switch self {
-        case .large, .medium: 760
-        case .small, .minimal: 300
-        }
-    }
+    /// The IIIF quality code the tile's preview URLs are built with.
+    var previewQuality: String { thumbnailSize.quality }
 
     /// The tile's width range in the grid. Tiles are square in every tier, so
     /// the tier reads purely as size.

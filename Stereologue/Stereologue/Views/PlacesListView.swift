@@ -2,7 +2,7 @@
 //  PlacesListView.swift
 //  Stereologue
 //
-//  Browse places in a grid with mosaic thumbnails.
+//  Browse places as boxes of cards filed upright, grouped by size.
 //
 
 import SwiftUI
@@ -12,7 +12,7 @@ struct PlacesListView: View {
     @Query(sort: \Place.name) private var places: [Place]
 
     var body: some View {
-        BrowseMosaicGrid(
+        BrowseFiledBoxGrid(
             entities: places,
             id: \.name,
             title: { $0.name },
@@ -20,7 +20,7 @@ struct PlacesListView: View {
             predicate: { place in
                 let name = place.name
                 return #Predicate { card in
-                    card.places.contains { $0.name == name }
+                    card.frontImageID != nil && card.places.contains { $0.name == name }
                 }
             }
         )

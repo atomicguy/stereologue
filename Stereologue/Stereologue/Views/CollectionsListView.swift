@@ -19,7 +19,7 @@ struct CollectionsListView: View {
             count: \.cardCount,
             predicate: { collection in
                 let name = collection.name
-                return #Predicate { $0.collection?.name == name }
+                return #Predicate { $0.collection?.name == name && $0.frontImageID != nil }
             }
         )
         .navigationTitle("Collections")

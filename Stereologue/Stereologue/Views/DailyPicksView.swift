@@ -111,7 +111,13 @@ struct DailyPicksView: View {
                         HStack(alignment: .top, spacing: 16) {
                             ForEach(picks.sets) { set in
                                 NavigationLink(value: set) {
-                                    SetBoxView(set: set)
+                                    FiledBoxView(
+                                        name: set.name,
+                                        count: set.cardCount,
+                                        tier: BrowseTier(cardCount: set.cardCount),
+                                        imageURLs: set.previewImageURLs
+                                    )
+                                    .frame(width: 220)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -217,7 +223,7 @@ private struct DailyPickCard: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            ReloadableImage(request: CardGridItemView.thumbnailRequest(for: row)) { image in
+            ReloadableImage(request: CardThumbnail.request(for: row)) { image in
                 image
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -226,11 +232,7 @@ private struct DailyPickCard: View {
                 // translucent, so over the card's cream stock it became a
                 // bright panel — the loudest thing on screen in dark mode.
                 CardMaterials.unlitStock
-                    .overlay {
-                        if case .failed(let reload) = phase {
-                            ImageReloadButton(showsLabel: false, action: reload)
-                        }
-                    }
+                    .overlay { ImageStatusOverlay(phase: phase, showsLabel: false) }
             }
             .aspectRatio(1.6, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 2))
@@ -253,109 +255,6 @@ private struct DailyPickCard: View {
         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 5))
         .hoverEffect(.lift)
         #endif
-    }
-}
-
-// MARK: - Sets to open
-
-/// A collection as a box: a tray with a short stack of its cards and a paper
-/// label. The stack fans a little on hover.
-private struct SetBoxView: View {
-    let set: SetPick
-
-    @State private var isHovered = false
-
-    static let width: CGFloat = 220
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            tray
-            label
-        }
-        .frame(width: Self.width)
-        .onHover { isHovered = $0 }
-        .animation(.snappy(duration: 0.3), value: isHovered)
-        #if os(iOS) || os(visionOS)
-        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8))
-        .hoverEffect(.lift)
-        #endif
-    }
-
-    private var tray: some View {
-        ZStack {
-            // Draw the deepest card first so the first preview ends on top.
-            ForEach(Array(set.previewImageURLs.prefix(3).enumerated().reversed()), id: \.offset) { depth, url in
-                stackedCard(url)
-                    .rotationEffect(.degrees(rotation(at: depth)))
-                    .offset(offset(at: depth))
-            }
-        }
-        .aspectRatio(1.6, contentMode: .fit)
-        .padding(18)
-        .background {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(CardMaterials.tray)
-                .overlay {
-                    // Looking down into the box: the far wall shades the top.
-                    LinearGradient(
-                        colors: [.black.opacity(0.4), .clear],
-                        startPoint: .top, endPoint: .init(x: 0.5, y: 0.45)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(.black.opacity(0.35))
-                }
-        }
-    }
-
-    private func stackedCard(_ url: URL) -> some View {
-        ReloadableImage(request: BrowseMosaicItem.thumbnailRequest(for: url)) { image in
-            image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } placeholder: { _ in
-            CardMaterials.unlitStock
-        }
-        .aspectRatio(1.6, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 2))
-        .padding(3)
-        .background(CardMaterials.stock, in: RoundedRectangle(cornerRadius: 3))
-        .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
-    }
-
-    private func rotation(at depth: Int) -> Double {
-        let resting: [Double] = [0, -4, 3.5]
-        let fanned: [Double] = [0, -7, 6]
-        return (isHovered ? fanned : resting)[depth]
-    }
-
-    private func offset(at depth: Int) -> CGSize {
-        let resting: [CGSize] = [.zero, CGSize(width: -6, height: -6), CGSize(width: 6, height: -9)]
-        let fanned: [CGSize] = [.zero, CGSize(width: -12, height: -10), CGSize(width: 11, height: -13)]
-        return (isHovered ? fanned : resting)[depth]
-    }
-
-    private var label: some View {
-        let (prefix, title) = set.label
-        return VStack(alignment: .leading, spacing: 1) {
-            if !prefix.isEmpty {
-                Text(prefix)
-                    .font(.system(size: 9))
-                    .fontDesign(.default)
-                    .textCase(.uppercase)
-                    .kerning(1)
-                    .foregroundStyle(.secondary)
-            }
-            Text(title)
-                .font(.headline)
-                .lineLimit(2)
-            Text("\(set.cardCount) cards")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        }
     }
 }
 

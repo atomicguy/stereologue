@@ -2,8 +2,8 @@
 //  DatesView.swift
 //  Stereologue
 //
-//  Browse cards by year, as a grid of mosaic thumbnails matching the other
-//  browse tabs (Subjects/Creators/Places/Collections).
+//  Browse cards by year, as boxes of cards matching the other browse tabs
+//  (Subjects/Creators/Places/Collections).
 //
 
 import SwiftUI
@@ -14,15 +14,18 @@ struct DatesView: View {
     @State private var years: [YearGroup] = []
 
     var body: some View {
-        BrowseMosaicGrid(
+        // One grid in chronological order: the size tiers would break the
+        // years into several alphabetical runs.
+        BrowseFiledBoxGrid(
             entities: years,
             id: \.id,
             title: { String($0.year) },
             count: \.count,
             predicate: { group in
                 let year = group.year
-                return #Predicate { $0.yearStart == year }
-            }
+                return #Predicate { $0.yearStart == year && $0.frontImageID != nil }
+            },
+            flatTier: .small
         )
         .navigationTitle("Dates")
         .task { await loadYears() }

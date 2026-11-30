@@ -2,7 +2,7 @@
 //  SubjectsListView.swift
 //  Stereologue
 //
-//  Browse subjects in a grid with mosaic thumbnails.
+//  Browse subjects as boxes of cards filed upright, grouped by size.
 //
 
 import SwiftUI
@@ -12,7 +12,7 @@ struct SubjectsListView: View {
     @Query(sort: \Subject.name) private var subjects: [Subject]
 
     var body: some View {
-        BrowseMosaicGrid(
+        BrowseFiledBoxGrid(
             entities: subjects,
             id: \.name,
             title: { $0.name },
@@ -20,7 +20,7 @@ struct SubjectsListView: View {
             predicate: { subject in
                 let name = subject.name
                 return #Predicate { card in
-                    card.subjects.contains { $0.name == name }
+                    card.frontImageID != nil && card.subjects.contains { $0.name == name }
                 }
             }
         )

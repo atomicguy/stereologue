@@ -17,8 +17,10 @@ extension ImagePipeline {
     /// - 100 MB memory cache (holds ~200 grid thumbnails in memory)
     /// - 500 MB disk cache (persistent across launches), and no `URLCache`
     ///   underneath it so bytes aren't written to disk twice
-    /// - 20 s request timeout with retries for stalled connections (the NYPL
-    ///   image server intermittently accepts a connection and never answers)
+    /// - 10 s request timeout with retries for stalled connections (the NYPL
+    ///   image server intermittently accepts a connection and never answers,
+    ///   and the data loader runs only six requests at once, so each stalled
+    ///   one holds a slot until it times out)
     /// - Only bytes that decode as an image are written to the disk cache, so
     ///   a bad response can never poison a URL until eviction
     /// - Deduplication enabled (avoids redundant downloads for the same URL)
@@ -38,8 +40,14 @@ extension ImagePipeline {
         // in front of it that only doubles the disk footprint.
         let session = URLSessionConfiguration.default
         session.urlCache = nil
-        session.timeoutIntervalForRequest = 20
+        session.timeoutIntervalForRequest = 10
         config.dataLoader = RetryingDataLoader(base: DataLoader(configuration: session))
+
+        // Nuke decodes on one thread and resizes on two. The thumbnails are
+        // small, so a few more of each cost little memory and keep a screenful
+        // of arrivals from decoding one at a time.
+        config.imageDecodingQueue = TaskQueue(maxConcurrentOperationCount: 2)
+        config.imageProcessingQueue = TaskQueue(maxConcurrentOperationCount: 3)
 
         config.isProgressiveDecodingEnabled = false
 

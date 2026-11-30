@@ -49,7 +49,9 @@ enum StereologueContainers {
         let destinationURL = try storeDirectory.appendingPathComponent("CatalogStore.store")
 
         // Version of the bundled catalog - increment when schema changes
-        let currentCatalogVersion = 2  // v1 = string collections, v2 = Collection model
+        // v1 = string collections, v2 = Collection model,
+        // v3 = image IDs backfilled for 608 cards whose CSV row had no download URL
+        let currentCatalogVersion = 3
         let installedVersion = UserDefaults.standard.integer(forKey: "CatalogStoreVersion")
 
         // Copy bundled store on first launch OR when version changes

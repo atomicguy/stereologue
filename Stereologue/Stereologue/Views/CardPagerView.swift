@@ -35,6 +35,8 @@ struct CardPagerView: View {
     @State private var rows: [CardRow]?
     @State private var indexByUUID: [String: Int] = [:]
     @State private var currentCardUUID: String?
+    /// Whether the pager has landed on the card that was tapped.
+    @State private var isPagerSettled = false
     /// The full model for the page on screen; drives the toolbar and sharing.
     @State private var currentCard: StereoCard?
     @State private var isFavorite = false
@@ -135,17 +137,44 @@ struct CardPagerView: View {
     @ViewBuilder
     private var cardContent: some View {
         if displayRows.count > 1 {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    ForEach(displayRows, id: \.uuid) { row in
-                        CardPage(uuid: row.uuid)
-                            .containerRelativeFrame(.horizontal)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(displayRows, id: \.uuid) { row in
+                            CardPage(uuid: row.uuid)
+                                .containerRelativeFrame(.horizontal)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $currentCardUUID)
+                // The initial scroll position is applied before the sidebar's
+                // safe-area inset is known, and lands one inset short: the
+                // page sits shifted right with its neighbor showing beside it,
+                // until the first scroll snaps it into place. So the pager is
+                // held back (the tapped card shown plainly meanwhile), asked
+                // once to align the tapped page after layout has settled, and
+                // revealed when that page is fully on screen. The timeout
+                // keeps swiping available if it is never reported as such.
+                .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.98) { visible in
+                    if let currentCardUUID, visible.contains(currentCardUUID) {
+                        isPagerSettled = true
                     }
                 }
-                .scrollTargetLayout()
+                .task {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    proxy.scrollTo(initialRow.uuid, anchor: .leading)
+                    try? await Task.sleep(for: .seconds(1))
+                    isPagerSettled = true
+                }
+                .opacity(isPagerSettled ? 1 : 0)
+                .overlay {
+                    if !isPagerSettled {
+                        CardPage(uuid: initialRow.uuid)
+                    }
+                }
             }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $currentCardUUID)
         } else {
             CardPage(uuid: initialRow.uuid)
         }

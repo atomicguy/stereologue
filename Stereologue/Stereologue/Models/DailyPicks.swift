@@ -16,19 +16,13 @@ nonisolated struct DailyPicks: Sendable, Equatable {
     var isEmpty: Bool { cards.isEmpty && sets.isEmpty }
 }
 
-/// A collection offered as a "set to open", carrying everything the box tile
-/// needs so it never touches the model.
+/// A collection offered as a "set to open", carrying everything its filed box
+/// needs so it never touches the model. The preview URLs are at the size of
+/// the box's `BrowseTier`, so the tile can draw them as they are.
 nonisolated struct SetPick: Hashable, Identifiable, Sendable {
     let name: String
     let cardCount: Int
     let previewImageURLs: [URL]
 
     var id: String { name }
-
-    /// The name split for the box label. Most of the catalog's collections are
-    /// named "Stereoscopic views of <place>", so that prefix becomes a small
-    /// eyebrow and the place gets the display type.
-    var label: (prefix: String, title: String) {
-        SeriesTitle.split(name)
-    }
 }

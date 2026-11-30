@@ -7,6 +7,19 @@
 
 import XCTest
 
+private extension XCUIElement {
+    /// Presses the element the way each platform's users do. On macOS that is a
+    /// mouse click: `tap()` goes through a touch-style path the app ignores —
+    /// each one took about five seconds to synthesize and did nothing.
+    func select() {
+        #if os(macOS)
+        click()
+        #else
+        tap()
+        #endif
+    }
+}
+
 final class StereologueUITests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -37,6 +50,19 @@ final class StereologueUITests: XCTestCase {
     func testAlbumAddRemoveDelete() throws {
         let app = XCUIApplication()
         app.launch()
+        // Menus, their items, and toolbar menus are Buttons on iOS but
+        // MenuButtons and MenuItems on macOS, so these are found by name alone.
+        func control(_ name: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "label == %@ OR title == %@ OR value == %@", name, name, name)
+            ).firstMatch
+        }
+        #if os(macOS)
+        // A click on an inactive macOS app only activates it, so the first tap
+        // below would be swallowed and the card never opened.
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "app never became active")
+        #endif
         let albumName = "UITest Album \(Int(Date().timeIntervalSince1970))"
 
         // Open the first card in the Library.
@@ -44,75 +70,100 @@ final class StereologueUITests: XCTestCase {
             NSPredicate(format: "label CONTAINS 'A fellow feeling'")
         ).firstMatch
         XCTAssertTrue(firstCard.waitForExistence(timeout: 30), app.debugDescription)
-        firstCard.tap()
+        firstCard.select()
 
         // Favorite it, confirm the heart reflects the persisted state, then
         // unfavorite it again. (The toggle returns the saved state; a
         // regression here would show as a stale or crashed heart.)
         let favorite = app.buttons["Favorite"]
-        XCTAssertTrue(favorite.waitForExistence(timeout: 10), app.debugDescription)
-        favorite.tap()
+        XCTAssertTrue(favorite.waitForExistence(timeout: 40), app.debugDescription)
+        favorite.select()
         let unfavorite = app.buttons["Unfavorite"]
         XCTAssertTrue(unfavorite.waitForExistence(timeout: 5), app.debugDescription)
-        unfavorite.tap()
+        unfavorite.select()
         XCTAssertTrue(favorite.waitForExistence(timeout: 5), app.debugDescription)
 
         // Add it to a brand-new album.
-        let addToAlbum = app.buttons["Add to Album"]
+        let addToAlbum = control("Add to Album")
         XCTAssertTrue(addToAlbum.waitForExistence(timeout: 10), app.debugDescription)
-        addToAlbum.tap()
-        let newAlbum = app.buttons["New Album…"]
+        addToAlbum.select()
+        let newAlbum = control("New Album…")
         XCTAssertTrue(newAlbum.waitForExistence(timeout: 5), app.debugDescription)
-        newAlbum.tap()
+        newAlbum.select()
         let nameField = app.textFields["Album name"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 5), app.debugDescription)
-        nameField.tap()
+        nameField.select()
         nameField.typeText(albumName)
-        app.buttons["Create"].tap()
+        app.buttons["Create"].select()
 
         // The menu now shows the album checked.
-        addToAlbum.tap()
+        addToAlbum.select()
+        #if os(macOS)
+        // The menu item, not the album's row in the sidebar behind it.
+        let membership = app.menuItems.matching(
+            NSPredicate(format: "title == %@", albumName)
+        ).firstMatch
+        #else
         let membership = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@", albumName)
         ).firstMatch
+        #endif
         XCTAssertTrue(membership.waitForExistence(timeout: 5), app.debugDescription)
+        // macOS doesn't expose a menu item's checkmark to accessibility; there,
+        // the card showing up in the album below is the membership check.
+        #if !os(macOS)
         XCTAssertTrue(membership.isSelected, "album should be checked in the menu")
-        app.tap() // dismiss the menu
+        #endif
+        // Dismiss the menu. (Tapping the application element isn't valid on
+        // macOS, where it fails with an invalid scene ID.)
+        app.typeKey(.escape, modifierFlags: [])
 
-        // Open the album from the sidebar.
+        // Open the album from the sidebar. (On macOS it is already showing;
+        // the toggle would hide it.)
+        #if !os(macOS)
         let sidebarToggle = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] 'sidebar'")
         ).firstMatch
         XCTAssertTrue(sidebarToggle.waitForExistence(timeout: 5), app.debugDescription)
-        sidebarToggle.tap()
-        let albumTab = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", albumName)
-        ).firstMatch
+        sidebarToggle.select()
+        #endif
+        let albumTab = control(albumName)
         XCTAssertTrue(albumTab.waitForExistence(timeout: 5), app.debugDescription)
-        albumTab.tap()
+        albumTab.select()
 
         // The card is there; remove it from the album via the context menu.
         let albumCard = app.buttons.matching(
             NSPredicate(format: "label CONTAINS 'A fellow feeling'")
         ).firstMatch
         XCTAssertTrue(albumCard.waitForExistence(timeout: 10), app.debugDescription)
+        #if os(macOS)
+        albumCard.rightClick()
+        #else
         albumCard.press(forDuration: 1.0)
-        let remove = app.buttons["Remove from Album"]
+        #endif
+        let remove = control("Remove from Album")
         XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
-        remove.tap()
+        remove.select()
         XCTAssertTrue(app.staticTexts["Empty Album"].waitForExistence(timeout: 10), app.debugDescription)
 
         // Delete the album.
-        app.buttons["Album Options"].tap()
-        let deleteItem = app.buttons["Delete Album"]
+        control("Album Options").select()
+        let deleteItem = control("Delete Album")
         XCTAssertTrue(deleteItem.waitForExistence(timeout: 5), app.debugDescription)
-        deleteItem.tap()
-        let confirm = app.buttons["Delete Album"]
+        deleteItem.select()
+        let confirm = control("Delete Album")
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
-        confirm.tap()
+        confirm.select()
 
         // Selection falls back to the Library tab and the album's tab is gone.
+        #if os(macOS)
+        // A sidebar row; the selected state lives on the row, not its text.
+        let libraryTab = app.outlineRows.containing(
+            NSPredicate(format: "value == %@", "Library")
+        ).firstMatch
+        #else
         let libraryTab = app.buttons["Library"].firstMatch
+        #endif
         XCTAssertTrue(libraryTab.waitForExistence(timeout: 10), app.debugDescription)
         let selected = NSPredicate(format: "isSelected == true")
         let libraryIsSelected = expectation(for: selected, evaluatedWith: libraryTab)

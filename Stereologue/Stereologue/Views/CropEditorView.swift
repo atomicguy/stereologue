@@ -70,6 +70,16 @@ struct CropEditorView: View {
         case .loading:
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .missing(let reload):
+            ContentUnavailableView {
+                Label("Image Unavailable", systemImage: "photo.badge.exclamationmark")
+            } description: {
+                Text("The card image could not be found.")
+            } actions: {
+                if let reload {
+                    Button("Try Again", action: reload)
+                }
+            }
         case .failed(let reload):
             ContentUnavailableView {
                 Label("Failed to Load", systemImage: "exclamationmark.triangle")

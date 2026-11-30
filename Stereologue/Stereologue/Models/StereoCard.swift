@@ -217,6 +217,11 @@ extension StereoCard {
         Self.iiifImageURL(id: backImageID, quality: quality)
     }
 
+    /// The card's page on the NYPL Digital Collections site.
+    nonisolated static func nyplItemURL(uuid: String) -> URL? {
+        URL(string: "https://digitalcollections.nypl.org/items/\(uuid)")
+    }
+
     /// Builds the IIIF URL for any NYPL image ID at the given quality.
     static func iiifImageURL(id: String?, quality: String) -> URL? {
         guard let id else { return nil }

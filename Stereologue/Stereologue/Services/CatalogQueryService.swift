@@ -99,9 +99,14 @@ actor CatalogQueryService {
 
     /// Returns up to `limit` front-image URLs for cards matching `predicate`,
     /// running the fetch on this actor's background context.
+    ///
+    /// The limit is applied before the cards without an image are dropped, so
+    /// `predicate` must itself require `frontImageID != nil`; otherwise a
+    /// leading run of imageless cards leaves the tile with fewer previews, or
+    /// none.
     func previewImageURLs(
         matching predicate: Predicate<StereoCard>,
-        quality: String = "t",
+        quality: String = "r",
         limit: Int = 4
     ) -> [URL] {
         var descriptor = FetchDescriptor<StereoCard>(predicate: predicate)
@@ -160,7 +165,14 @@ actor CatalogQueryService {
             let predicate = #Predicate<StereoCard> { $0.collection?.name == name }
             let count = cardCount(matching: predicate)
             guard count >= minimumSetSize else { continue }
-            let previews = previewImageURLs(matching: predicate)
+            // Filed like any browse tile, so it previews at the tier's size.
+            let tier = BrowseTier(cardCount: count)
+            let imaged = #Predicate<StereoCard> {
+                $0.collection?.name == name && $0.frontImageID != nil
+            }
+            let previews = previewImageURLs(
+                matching: imaged, quality: tier.previewQuality, limit: tier.previewCount
+            )
             guard !previews.isEmpty else { continue }
             picks.sets.append(SetPick(name: name, cardCount: count, previewImageURLs: previews))
         }

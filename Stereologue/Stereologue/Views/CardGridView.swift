@@ -24,12 +24,7 @@ struct CardGridView<Header: View>: View {
     let header: Header
 
     @Environment(CardListContext.self) private var cardListContext
-    // Prefetch into the memory cache (the default) so cells appear instantly:
-    // .diskCache would only download bytes and skip the expensive decode/resize.
-    @State private var prefetcher = ImagePrefetcher(
-        pipeline: .shared,
-        destination: .memoryCache
-    )
+    @State private var prefetcher = CardThumbnail.makePrefetcher()
 
     private let columns = [
         GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 12)
@@ -101,7 +96,7 @@ struct CardGridView<Header: View>: View {
         // decode/resize work is reused on display.
         let prefetchRange = (index + 1)..<min(index + 11, rows.count)
         if !prefetchRange.isEmpty {
-            let requests = rows[prefetchRange].compactMap { CardGridItemView.thumbnailRequest(for: $0) }
+            let requests = rows[prefetchRange].compactMap { CardThumbnail.request(for: $0) }
             prefetcher.startPrefetching(with: requests)
         }
 

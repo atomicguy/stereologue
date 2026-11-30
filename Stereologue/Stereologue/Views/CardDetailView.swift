@@ -8,6 +8,11 @@
 
 import SwiftUI
 import Nuke
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct CardDetailView: View {
     let card: StereoCard
@@ -51,6 +56,9 @@ struct CardDetailView: View {
             .padding(.top, 12)
         }
         .fontDesign(.serif)
+        // Selectable and copyable, but not editable. Text inside a link or
+        // button can't be selected, so those carry a Copy menu instead.
+        .textSelection(.enabled)
         .task(id: card.uuid) {
             notes = userDataService.notes(for: card.uuid)
             cropOverride = userDataService.cropOverride(for: card.uuid)
@@ -128,6 +136,10 @@ struct CardDetailView: View {
             }
             .transition(.opacity)
             .backgroundExtensionEffect()
+        } else {
+            // The catalog has no image ID for this card.
+            imagePlaceholder(.missing(reload: nil))
+                .padding(.horizontal, cardImageHorizontalPadding)
         }
     }
 
@@ -205,6 +217,7 @@ struct CardDetailView: View {
                 NavigationLink(value: creator) {
                     Label(creator.name, systemImage: "person")
                 }
+                .copyMenu(creator.name)
             }
 
             if !card.subjects.isEmpty {
@@ -213,6 +226,7 @@ struct CardDetailView: View {
                         NavigationLink(value: subject) {
                             Label(subject.name, systemImage: "tag")
                         }
+                        .copyMenu(subject.name)
                     }
                 }
             }
@@ -223,6 +237,7 @@ struct CardDetailView: View {
                         NavigationLink(value: place) {
                             Label(place.name, systemImage: "mappin.and.ellipse")
                         }
+                        .copyMenu(place.name)
                     }
                 }
             }
@@ -231,6 +246,7 @@ struct CardDetailView: View {
                 NavigationLink(value: collection) {
                     Label(collection.name, systemImage: "building.columns")
                 }
+                .copyMenu(collection.name)
             }
         }
         .padding(.horizontal)
@@ -285,8 +301,10 @@ struct CardDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
 
-            Link(destination: URL(string: "https://digitalcollections.nypl.org/items/\(card.uuid)")!) {
-                Label("From The New York Public Library", systemImage: "building.columns")
+            if let url = StereoCard.nyplItemURL(uuid: card.uuid) {
+                Link(destination: url) {
+                    Label("From The New York Public Library", systemImage: "building.columns")
+                }
             }
 
             Link(destination: URL(string: "https://rightsstatements.org/page/NoC-US/1.0/?language=en")!) {
@@ -305,13 +323,27 @@ struct CardDetailView: View {
             .fill(.placeholderFill)
             .aspectRatio(1.6, contentMode: .fit)
             .overlay {
-                switch phase {
-                case .loading:
-                    ProgressView()
-                case .failed(let reload):
-                    ImageReloadButton(action: reload)
-                }
+                ImageStatusOverlay(phase: phase, nyplURL: StereoCard.nyplItemURL(uuid: card.uuid))
             }
+    }
+}
+
+// MARK: - Copying
+
+private extension View {
+    /// A context-menu "Copy" for text that sits inside a link, where text
+    /// selection doesn't reach.
+    func copyMenu(_ text: String) -> some View {
+        contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                #if canImport(AppKit)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                #else
+                UIPasteboard.general.string = text
+                #endif
+            }
+        }
     }
 }
 

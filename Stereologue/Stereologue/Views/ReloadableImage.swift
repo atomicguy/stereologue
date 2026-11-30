@@ -14,8 +14,25 @@ import NukeUI
 enum ImageLoadPhase {
     /// The request is in flight.
     case loading
+    /// There is nothing to show: the card has no image ID (`reload` is `nil`),
+    /// or the server answered 404/410. The server has been seen to answer that
+    /// for an image it later served, so a request that got it still offers a
+    /// retry.
+    case missing(reload: (() -> Void)?)
     /// The request failed. Calling `reload` starts a fresh one.
     case failed(reload: () -> Void)
+}
+
+extension Error {
+    /// Whether this is the image server saying the image does not exist
+    /// (404/410), as opposed to a timeout or a dropped connection.
+    var isMissingImage: Bool {
+        guard case .dataLoadingFailed(let underlying)? = self as? ImagePipeline.Error,
+              case .statusCodeUnacceptable(let code)? = underlying as? DataLoader.Error else {
+            return false
+        }
+        return code == 404 || code == 410
+    }
 }
 
 /// Wraps `LazyImage` with a distinct, tappable failed state.
@@ -65,8 +82,9 @@ struct ReloadableImage<Content: View, Placeholder: View>: View {
             LazyImage(request: request) { state in
                 if let image = state.image {
                     content(image)
-                } else if state.error != nil {
-                    placeholder(.failed(reload: { attempt += 1 }))
+                } else if let error = state.error {
+                    let reload = { attempt += 1 }
+                    placeholder(error.isMissingImage ? .missing(reload: reload) : .failed(reload: reload))
                 } else {
                     placeholder(.loading)
                 }
@@ -76,7 +94,49 @@ struct ReloadableImage<Content: View, Placeholder: View>: View {
             .transition(.opacity)
             .id(attempt)
         } else {
-            placeholder(.loading)
+            placeholder(.missing(reload: nil))
+        }
+    }
+}
+
+/// What a card image shows while it has no image: a spinner while loading, a
+/// "not available" mark when there is nothing to load, and the reload button
+/// when the download failed. Used by every single-card thumbnail so the three
+/// states always look the same.
+struct ImageStatusOverlay: View {
+    let phase: ImageLoadPhase
+    /// `false` for small thumbnails, where only icons fit.
+    var showsLabel = true
+    /// The card's page on the NYPL site. Offered when the catalog has no image
+    /// for the card, since retrying cannot produce one and the NYPL page may
+    /// still show it.
+    var nyplURL: URL?
+
+    var body: some View {
+        switch phase {
+        case .loading:
+            ProgressView()
+                .controlSize(showsLabel ? .regular : .small)
+        case .missing(let reload):
+            VStack(spacing: 6) {
+                Image(systemName: "photo.badge.exclamationmark")
+                    .font(showsLabel ? .title2 : .caption)
+                if showsLabel {
+                    Text(reload == nil ? "No image on file" : "Image unavailable")
+                        .font(.caption)
+                }
+                if let reload {
+                    ImageReloadButton(showsLabel: showsLabel, action: reload)
+                } else if showsLabel, let nyplURL {
+                    Link(destination: nyplURL) {
+                        Label("View on NYPL", systemImage: "arrow.up.right.square")
+                            .font(.caption)
+                    }
+                }
+            }
+            .foregroundStyle(.secondary)
+        case .failed(let reload):
+            ImageReloadButton(showsLabel: showsLabel, action: reload)
         }
     }
 }
