@@ -2,71 +2,14 @@
 //  WiggleStereoView.swift
 //  Stereologue
 //
-//  Wiggle stereoscopy viewer for flat screens.
-//  Alternates between the left and right cropped stereo images
-//  to create an illusion of depth without special hardware.
+//  Flat-screen stereo viewer. Conveys depth without special hardware by
+//  synthesizing parallax from a disparity map, alternating the two eyes on
+//  a timer (wiggle), or cross-fading them with device tilt (motion).
 //
 
 #if !os(visionOS)
 
 import SwiftUI
-#if os(iOS)
-import CoreMotion
-#endif
-
-// MARK: - View Mode
-
-private enum StereoViewMode: String, CaseIterable {
-    case wiggle = "Wiggle"
-    case motion = "Motion"
-}
-
-#if os(iOS)
-// MARK: - Device Motion Manager
-
-/// Tracks device tilt using CoreMotion to drive parallax between stereo images.
-@Observable
-private final class DeviceMotionManager {
-    /// Normalized tilt value from -1 (left) to 1 (right).
-    var tilt: Double = 0
-
-    private let motionManager = CMMotionManager()
-    private let updateInterval: TimeInterval = 1.0 / 60.0
-    /// Reference roll captured when motion tracking starts.
-    private var referenceRoll: Double?
-    /// Maximum roll angle (radians) that maps to full tilt (~15 degrees).
-    private let maxRollAngle: Double = 0.26
-
-    var isAvailable: Bool {
-        motionManager.isDeviceMotionAvailable
-    }
-
-    func start() {
-        guard motionManager.isDeviceMotionAvailable else { return }
-        referenceRoll = nil
-        motionManager.deviceMotionUpdateInterval = updateInterval
-        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self, let motion else { return }
-            let roll = motion.attitude.roll
-            if self.referenceRoll == nil {
-                self.referenceRoll = roll
-            }
-            let delta = roll - (self.referenceRoll ?? 0)
-            self.tilt = max(-1, min(1, delta / self.maxRollAngle))
-        }
-    }
-
-    func stop() {
-        motionManager.stopDeviceMotionUpdates()
-        referenceRoll = nil
-        tilt = 0
-    }
-
-    func recalibrate() {
-        referenceRoll = nil
-    }
-}
-#endif
 
 struct WiggleStereoView: View {
     let card: StereoCard
@@ -77,22 +20,36 @@ struct WiggleStereoView: View {
 
     /// Rendered pairs keyed by style and tier. The base (original, preview)
     /// pair is loaded first; every other variant renders on demand.
-    @State private var images: [RenderVariant: (left: Image, right: Image)] = [:]
+    @State private var images: [RenderVariant: StereoFrames] = [:]
     @State private var fullResolution = false
 
+    @State private var viewMode: StereoViewMode = .parallax
     @State private var showingLeft = true
     @State private var isLoading = true
     @State private var loadingMessage = "Loading stereo pair…"
     @State private var error: String?
-    @State private var isPlaying = true
+    @State private var isPlaying = false
     @State private var interval: Double = 0.15
     @State private var currentStyle: RestorationStyle?
     @State private var isRestoring = false
     @State private var restorationError: String?
+
+    /// Measured once from the base pair; restoration styles change tone,
+    /// not geometry, so every variant reuses it.
+    @State private var disparity: DisparityMap?
+    @State private var disparityError: String?
+    private let disparityEstimator = StereoDisparityEstimator()
+
     #if os(iOS)
-    @State private var viewMode: StereoViewMode = .motion
     @State private var motionManager = DeviceMotionManager()
     #endif
+
+    /// How far past each eye full tilt reaches, in eye-baselines. 0.75 spans
+    /// viewpoints −0.25…1.25: a little extrapolation beyond the real eyes.
+    private let parallaxReach = 0.75
+
+    /// Seconds per automatic left-right sweep where there's no tilt sensor.
+    private let sweepPeriod = 3.0
 
     private var currentVariant: RenderVariant {
         RenderVariant(style: currentStyle, tier: fullResolution ? .full : .preview)
@@ -101,16 +58,21 @@ struct WiggleStereoView: View {
     /// The pair to display. While the requested variant is still rendering,
     /// falls back to the same style at the other tier, then to the base pair,
     /// so the view never flashes empty.
-    private var displayedPair: (left: Image, right: Image)? {
+    private var displayedPair: StereoFrames? {
         let wanted = currentVariant
         if let pair = images[wanted] { return pair }
         let otherTier: RenderTier = wanted.tier == .full ? .preview : .full
         if let pair = images[RenderVariant(style: wanted.style, tier: otherTier)] { return pair }
-        return images[RenderVariant(style: nil, tier: .preview)]
+        return images[.base]
     }
 
-    private var leftImage: Image? { displayedPair?.left }
-    private var rightImage: Image? { displayedPair?.right }
+    private var hasDeviceMotion: Bool {
+        #if os(iOS)
+        motionManager.isAvailable
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         ZStack {
@@ -130,6 +92,10 @@ struct WiggleStereoView: View {
             }
         }
         .task { await loadImages() }
+        .onChange(of: viewMode, initial: true) { _, mode in modeChanged(to: mode) }
+        #if os(iOS)
+        .onDisappear { motionManager.stop() }
+        #endif
         .alert("Restoration Failed", isPresented: .init(
             get: { restorationError != nil },
             set: { if !$0 { restorationError = nil } }
@@ -151,21 +117,33 @@ struct WiggleStereoView: View {
         .preferredColorScheme(.dark)
     }
 
+    private func modeChanged(to mode: StereoViewMode) {
+        isPlaying = mode == .wiggle
+        #if os(iOS)
+        if mode.usesDeviceTilt {
+            motionManager.start()
+        } else {
+            motionManager.stop()
+        }
+        #endif
+    }
+
     // MARK: - Stereo Content
 
     @ViewBuilder
     private var stereoContent: some View {
         ZStack {
-            if let leftImage, let rightImage {
+            if let pair = displayedPair {
+                switch viewMode {
+                case .parallax:
+                    parallaxContent(pair)
+                case .wiggle:
+                    wiggleStereoContent(pair)
                 #if os(iOS)
-                if viewMode == .motion {
-                    motionStereoContent(left: leftImage, right: rightImage)
-                } else {
-                    wiggleStereoContent(left: leftImage, right: rightImage)
-                }
-                #else
-                wiggleStereoContent(left: leftImage, right: rightImage)
+                case .motion:
+                    motionStereoContent(pair)
                 #endif
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -174,100 +152,129 @@ struct WiggleStereoView: View {
         }
     }
 
-    /// Timer-based wiggle mode: alternates left/right on a timer.
-    @ViewBuilder
-    private func wiggleStereoContent(left: Image, right: Image) -> some View {
+    /// Both eyes stacked, with the left eye at `leftOpacity`.
+    private func crossFade(_ pair: StereoFrames, leftOpacity: Double) -> some View {
         ZStack {
-            left
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .opacity(showingLeft ? 1 : 0)
-
-            right
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .opacity(showingLeft ? 0 : 1)
-        }
-        .animation(.easeInOut(duration: 0.08), value: showingLeft)
-        .onTapGesture {
-            isPlaying.toggle()
-        }
-        .task(id: isPlaying) {
-            guard isPlaying else { return }
-            while isPlaying && !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(interval))
-                showingLeft.toggle()
-            }
-        }
-    }
-
-    #if os(iOS)
-    /// Motion-based mode: cross-fades based on device tilt.
-    @ViewBuilder
-    private func motionStereoContent(left: Image, right: Image) -> some View {
-        // Map tilt (-1...1) to left image opacity.
-        // tilt < 0 (tilted left) → show left image
-        // tilt > 0 (tilted right) → show right image
-        let leftOpacity = 1.0 - ((motionManager.tilt + 1.0) / 2.0)
-
-        ZStack {
-            left
+            Image(decorative: pair.left, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .opacity(leftOpacity)
 
-            right
+            Image(decorative: pair.right, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .opacity(1.0 - leftOpacity)
+                .opacity(1 - leftOpacity)
         }
-        .onAppear { motionManager.start() }
-        .onDisappear { motionManager.stop() }
+    }
+
+    /// Timer-based wiggle mode: alternates left/right on a timer.
+    private func wiggleStereoContent(_ pair: StereoFrames) -> some View {
+        crossFade(pair, leftOpacity: showingLeft ? 1 : 0)
+            .animation(.easeInOut(duration: 0.08), value: showingLeft)
+            .onTapGesture {
+                isPlaying.toggle()
+            }
+            .task(id: isPlaying) {
+                guard isPlaying else { return }
+                while isPlaying && !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(interval))
+                    showingLeft.toggle()
+                }
+            }
+    }
+
+    #if os(iOS)
+    /// Motion-based mode: cross-fades based on device tilt.
+    private func motionStereoContent(_ pair: StereoFrames) -> some View {
+        // tilt −1 (left) shows the left eye, +1 (right) shows the right eye.
+        crossFade(pair, leftOpacity: (1 - motionManager.tilt) / 2)
     }
     #endif
+
+    // MARK: - Parallax
+
+    /// Synthesized-viewpoint mode. Measures disparity on first use.
+    @ViewBuilder
+    private func parallaxContent(_ pair: StereoFrames) -> some View {
+        Group {
+            if let disparity {
+                parallaxFrame(pair, disparity)
+            } else if let disparityError {
+                ContentUnavailableView(
+                    "Depth Unavailable",
+                    systemImage: "cube.transparent",
+                    description: Text(disparityError)
+                )
+            } else {
+                ProgressView("Measuring depth…")
+                    .foregroundStyle(.white)
+            }
+        }
+        .task { await loadDisparity() }
+    }
+
+    /// Drives the viewpoint from device tilt where available (tap to
+    /// re-center), otherwise from an automatic sweep.
+    @ViewBuilder
+    private func parallaxFrame(_ pair: StereoFrames, _ disparity: DisparityMap) -> some View {
+        #if os(iOS)
+        if motionManager.isAvailable {
+            ParallaxStereoView(
+                left: pair.left, right: pair.right, disparity: disparity,
+                viewpoint: 0.5 + parallaxReach * motionManager.tilt
+            )
+            .onTapGesture { motionManager.recalibrate() }
+        } else {
+            sweepingParallax(pair, disparity)
+        }
+        #else
+        sweepingParallax(pair, disparity)
+        #endif
+    }
+
+    private func sweepingParallax(_ pair: StereoFrames, _ disparity: DisparityMap) -> some View {
+        TimelineView(.animation) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate / sweepPeriod * 2 * .pi
+            ParallaxStereoView(
+                left: pair.left, right: pair.right, disparity: disparity,
+                viewpoint: 0.5 + 0.5 * sin(phase)
+            )
+        }
+    }
+
+    private func loadDisparity() async {
+        guard disparity == nil, disparityError == nil, let base = images[.base] else { return }
+        do {
+            disparity = try await disparityEstimator.disparity(left: base.left, right: base.right)
+        } catch is CancellationError {
+            // Left parallax mode before measuring finished; retry on return.
+        } catch {
+            disparityError = error.localizedDescription
+        }
+    }
 
     // MARK: - Controls
 
     private var controls: some View {
         VStack(spacing: 12) {
-            #if os(iOS)
-            if motionManager.isAvailable {
-                Picker("Mode", selection: $viewMode) {
-                    ForEach(StereoViewMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+            Picker("Mode", selection: $viewMode) {
+                ForEach(StereoViewMode.available(hasDeviceMotion: hasDeviceMotion)) { mode in
+                    Text(mode.rawValue).tag(mode)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 200)
             }
-            #endif
+            .pickerStyle(.segmented)
+            .frame(width: 280)
 
             HStack(spacing: 20) {
-                #if os(iOS)
                 if viewMode == .wiggle {
                     wiggleControls
                 }
-                #else
-                wiggleControls
-                #endif
-
                 restoreMenu
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.ultraThinMaterial, in: Capsule())
-        #if os(iOS)
-        .onChange(of: viewMode) { _, newMode in
-            if newMode == .motion {
-                isPlaying = false
-                motionManager.start()
-            } else {
-                motionManager.stop()
-                isPlaying = true
-            }
-        }
-        #endif
     }
 
     /// Frame interval range: 0.5s (slowest) to 0.06s (fastest).
@@ -346,7 +353,7 @@ struct WiggleStereoView: View {
         }
         do {
             loadingMessage = "Loading stereo pair…"
-            try await load(RenderVariant(style: nil, tier: .preview), service: service)
+            try await load(.base, service: service)
         } catch {
             self.error = error.localizedDescription
         }
@@ -383,38 +390,22 @@ struct WiggleStereoView: View {
 
     private func load(_ variant: RenderVariant, service: SpatialPhotoService) async throws {
         let cardData = card.spatialPhotoData(cropOverride: cropOverride)
-        let pair = try await service.croppedStereoPair(
+        images[variant] = try await service.preparedStereoPair(
             for: cardData, style: variant.style, tier: variant.tier
-        )
-        images[variant] = (
-            Image(platformImage: pair.left),
-            Image(platformImage: pair.right)
         )
     }
 }
+
+/// The two prepared eye images of one rendered variant.
+private typealias StereoFrames = (left: CGImage, right: CGImage)
 
 /// One rendered look of the pair: a tone style (or the original) at a tier.
 private struct RenderVariant: Hashable {
     let style: RestorationStyle?
     let tier: RenderTier
-}
 
-// MARK: - Platform Image Bridging
-
-#if canImport(UIKit)
-import UIKit
-private extension Image {
-    init(platformImage: UIImage) {
-        self.init(uiImage: platformImage)
-    }
+    /// The original pair at preview resolution, loaded first.
+    static let base = RenderVariant(style: nil, tier: .preview)
 }
-#elseif canImport(AppKit)
-import AppKit
-private extension Image {
-    init(platformImage: NSImage) {
-        self.init(nsImage: platformImage)
-    }
-}
-#endif
 
 #endif

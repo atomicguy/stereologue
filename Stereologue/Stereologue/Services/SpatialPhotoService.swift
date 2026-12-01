@@ -17,12 +17,6 @@ import Nuke
 import OSLog
 import CoreGraphics
 
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
-
 actor SpatialPhotoService {
 
     private let logger = Logger(
@@ -205,37 +199,9 @@ actor SpatialPhotoService {
         return outputURL
     }
 
-    /// Returns the cropped left and right stereo pair as platform images.
-    ///
-    /// Useful for flat-screen stereo previews (wiggle stereoscopy, anaglyph, etc.)
-    /// where individual images are needed rather than a spatial HEIC file.
-    func croppedStereoPair(
-        for card: SpatialPhotoCardData,
-        quality: String = "v",
-        style: RestorationStyle? = nil,
-        tier: RenderTier = .preview
-    ) async throws -> (left: PlatformImage, right: PlatformImage) {
-        let (leftFinal, rightFinal) = try await renderer.preparedStereoPair(
-            for: card, quality: quality, style: style, tier: tier
-        )
-
-        #if canImport(UIKit)
-        let left = UIImage(cgImage: leftFinal)
-        let right = UIImage(cgImage: rightFinal)
-        #elseif canImport(AppKit)
-        let left = NSImage(cgImage: leftFinal, size: NSSize(
-            width: leftFinal.width, height: leftFinal.height
-        ))
-        let right = NSImage(cgImage: rightFinal, size: NSSize(
-            width: rightFinal.width, height: rightFinal.height
-        ))
-        #endif
-
-        return (left, right)
-    }
-
-    /// Returns the prepared eye images as `CGImage`s, uncached. For tooling
-    /// (the restoration evaluation view) that wants raw pixels to export.
+    /// Returns the prepared eye images as `CGImage`s, uncached. For views and
+    /// tooling that need the individual eyes rather than a spatial HEIC: the
+    /// flat-screen stereo viewer and the restoration evaluation view.
     func preparedStereoPair(
         for card: SpatialPhotoCardData,
         quality: String = "v",
