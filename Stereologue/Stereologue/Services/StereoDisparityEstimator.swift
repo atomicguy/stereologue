@@ -3,9 +3,10 @@
 //  Stereologue
 //
 //  Measures per-pixel horizontal disparity between the two eyes of a
-//  rectified stereo pair using Vision's built-in optical flow. The result
-//  drives the parallax viewer, which synthesizes in-between viewpoints
-//  instead of flipping between the two fixed frames.
+//  rectified stereo pair, using Vision's built-in optical flow or a CPU
+//  block-matching fallback. The result drives the parallax viewer, which
+//  synthesizes in-between viewpoints instead of flipping between the two
+//  fixed frames.
 //
 
 import Accelerate
@@ -31,33 +32,60 @@ nonisolated struct StereoDisparityEstimator: Sendable {
         category: "StereoDisparity"
     )
 
-    /// Flow runs on copies no wider than this. Disparity is smooth and the
-    /// shader samples it with linear filtering, so a modest resolution is
-    /// plenty and keeps Vision's flow fast.
-    private let analysisMaxWidth = 512
+    /// Vision flow runs on copies no wider than this. Disparity is smooth and
+    /// the shader samples it with linear filtering, so a modest resolution is
+    /// plenty and keeps flow fast.
+    private let flowMaxWidth = 512
+
+    /// The block-matching fallback costs one whole-image pass per candidate
+    /// shift, so it runs smaller still.
+    private let blockMatchingMaxWidth = 320
+
+    /// Widest disparity block matching searches, as a fraction of width.
+    /// Card disparities rarely exceed a few percent once rectified.
+    private let maxDisparityFraction = 0.08
 
     /// Box-blur radius (analysis pixels) that suppresses flow speckle.
     private let smoothingRadius = 2
 
     /// Measures disparity in both directions. Runs off the caller's actor.
     ///
-    /// The pair must be rectified (no vertical misalignment), so only the
-    /// horizontal flow component is kept.
+    /// Prefers Vision's optical flow; falls back to CPU block matching where
+    /// Vision can't run (the Simulator has no flow estimator). The pair must
+    /// be rectified (no vertical misalignment): only horizontal shifts count.
     @concurrent
     func disparity(left: CGImage, right: CGImage) async throws -> DisparityMap {
-        let scale = min(1, Double(analysisMaxWidth) / Double(left.width))
-        let l = scale < 1 ? (Vec.downscaled(left, by: scale) ?? left) : left
-        let r = scale < 1 ? (Vec.downscaled(right, by: scale) ?? right) : right
+        let planes: DisparityPlanes
+        do {
+            planes = try flowDisparity(left: left, right: right)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            logger.warning("Optical flow unavailable (\(error.localizedDescription, privacy: .public)); using block matching")
+            planes = try blockMatchingDisparity(left: left, right: right)
+        }
+        try Task.checkCancellation()
 
+        guard let map = DisparityMap(
+            left: smoothed(planes.left, planes), right: smoothed(planes.right, planes),
+            width: planes.width, height: planes.height
+        ) else {
+            throw DisparityError.encodingFailed
+        }
+        return map
+    }
+
+    // MARK: - Strategies
+
+    /// Vision optical flow in both directions.
+    private func flowDisparity(left: CGImage, right: CGImage) throws -> DisparityPlanes {
+        let (l, r) = analysisCopies(left, right, maxWidth: flowMaxWidth)
         let forward = try OpticalFlowField(from: l, to: r)
         try Task.checkCancellation()
         let backward = try OpticalFlowField(from: r, to: l)
         try Task.checkCancellation()
 
-        guard let leftLuma = Vec.planes(of: l)?.luminance(),
-              let rightLuma = Vec.planes(of: r)?.luminance() else {
-            throw DisparityError.unreadableImage
-        }
+        let (leftLuma, rightLuma) = try luminance(l, r)
         let convention = FlowConvention.detect(
             forward, handler: leftLuma, target: rightLuma,
             width: l.width, height: l.height
@@ -68,27 +96,61 @@ nonisolated struct StereoDisparityEstimator: Sendable {
         // grid; otherwise on the right grid. `backward` is the mirror image.
         let (leftField, rightField) = convention.gridIsHandler
             ? (forward, backward) : (backward, forward)
-
-        guard let map = DisparityMap(
-            left: normalized(leftField, sign: convention.sign),
-            right: normalized(rightField, sign: convention.sign),
+        let toFraction = convention.sign / Float(leftField.width)
+        return DisparityPlanes(
+            left: vDSP.multiply(toFraction, leftField.u),
+            right: vDSP.multiply(toFraction, rightField.u),
             width: leftField.width,
             height: leftField.height
-        ) else {
-            throw DisparityError.encodingFailed
-        }
-        return map
+        )
     }
 
-    /// Smoothed horizontal component as a fraction of the field's width.
-    private func normalized(_ field: OpticalFlowField, sign: Float) -> [Float] {
-        var smoothed = [Float](repeating: 0, count: field.u.count)
-        Vec.boxBlur(
-            field.u, into: &smoothed,
-            width: field.width, height: field.height, radius: smoothingRadius
+    /// Row-wise block matching in both directions, on the CPU.
+    private func blockMatchingDisparity(left: CGImage, right: CGImage) throws -> DisparityPlanes {
+        let (l, r) = analysisCopies(left, right, maxWidth: blockMatchingMaxWidth)
+        let (leftLuma, rightLuma) = try luminance(l, r)
+        let maxShift = max(1, Int(Double(l.width) * maxDisparityFraction))
+        let leftPlane = BlockMatchingDisparity.disparity(
+            of: leftLuma, in: rightLuma, width: l.width, height: l.height, maxShift: maxShift
         )
-        return vDSP.multiply(sign / Float(field.width), smoothed)
+        try Task.checkCancellation()
+        let rightPlane = BlockMatchingDisparity.disparity(
+            of: rightLuma, in: leftLuma, width: l.width, height: l.height, maxShift: maxShift
+        )
+        return DisparityPlanes(left: leftPlane, right: rightPlane, width: l.width, height: l.height)
     }
+
+    // MARK: - Helpers
+
+    private func analysisCopies(_ left: CGImage, _ right: CGImage, maxWidth: Int) -> (CGImage, CGImage) {
+        let scale = Double(maxWidth) / Double(left.width)
+        guard scale < 1 else { return (left, right) }
+        return (Vec.downscaled(left, by: scale) ?? left, Vec.downscaled(right, by: scale) ?? right)
+    }
+
+    private func luminance(_ left: CGImage, _ right: CGImage) throws -> ([Float], [Float]) {
+        guard let l = Vec.planes(of: left)?.luminance(),
+              let r = Vec.planes(of: right)?.luminance() else {
+            throw DisparityError.unreadableImage
+        }
+        return (l, r)
+    }
+
+    /// Box-blurs a plane to suppress speckle.
+    private func smoothed(_ plane: [Float], _ planes: DisparityPlanes) -> [Float] {
+        var out = [Float](repeating: 0, count: plane.count)
+        Vec.boxBlur(plane, into: &out, width: planes.width, height: planes.height, radius: smoothingRadius)
+        return out
+    }
+}
+
+/// Disparity in both directions as fractions of width, before encoding:
+/// `left` on the left eye's grid, `right` on the right eye's grid.
+private nonisolated struct DisparityPlanes {
+    let left: [Float]
+    let right: [Float]
+    let width: Int
+    let height: Int
 }
 
 /// Which grid Vision's flow field lives on and which way it points, found by
